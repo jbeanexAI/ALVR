@@ -386,21 +386,17 @@ extern "C" fn wait_for_vsync() {
         .video
         .enforce_server_frame_pacing;
 
-    // NB: don't sleep while locking SERVER_DATA_MANAGER or SERVER_CORE_CONTEXT
-    let sleep_duration = if enforce_server_frame_pacing {
-        SERVER_CORE_CONTEXT
-            .read()
-            .as_ref()
-            .and_then(|ctx| ctx.wait_until_next_vsync())
-    } else {
-        SERVER_CORE_CONTEXT
-            .read()
-            .as_ref()
-            .and_then(|ctx| ctx.duration_until_next_vsync())
-    };
+    // NB: don't sleep while locking SERVER_DATA_MANAGER or SERVER_CORE_CONTEXT. The tracking, encoder and compositor
+    // threads all take the statistics lock every frame, so sleeping under it delays head poses by up to a frame.
+    let sleep_duration = SERVER_CORE_CONTEXT
+        .read()
+        .as_ref()
+        .and_then(|ctx| ctx.duration_until_next_vsync());
 
     if let Some(duration) = sleep_duration {
-        if !enforce_server_frame_pacing {
+        if enforce_server_frame_pacing {
+            thread::sleep(duration);
+        } else {
             thread::yield_now();
         }
     } else {
