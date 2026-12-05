@@ -1,5 +1,6 @@
 #!/bin/sh
-# Cross-compiles the Windows SteamVR driver (bin/win64/driver_alvr_server.dll) on macOS.
+# Cross-compiles the Windows SteamVR driver (bin/win64/driver_alvr_server.dll) and the dashboard (ALVR Dashboard.exe)
+# on macOS. Pass "driver" or "dashboard" to build only one.
 #
 # One-time setup:
 #   brew install llvm lld cmake ninja nasm
@@ -11,9 +12,11 @@
 # The driver is built without the GPL FFmpeg software encoder, so its CPU fallback is unavailable; NVENC and AMF are
 # unaffected. It links the dynamic MSVC runtime, so the PC needs the Visual C++ 2015-2022 redistributable.
 #
-# Output: target/x86_64-pc-windows-msvc/release/alvr_server_openvr.dll (+ .pdb). Copy it over
-# bin/win64/driver_alvr_server.dll in an existing 20.14.x streamer folder.
+# Output in target/x86_64-pc-windows-msvc/release/: alvr_server_openvr.dll (+ .pdb), to copy over
+# bin/win64/driver_alvr_server.dll in an existing 20.14.x streamer folder, and alvr_dashboard.exe, to copy over
+# "ALVR Dashboard.exe". The cross-compiled dashboard has no embedded icon (winres only runs on Windows hosts).
 set -eu
+what=${1:-all}
 
 repo_dir=$(cd "$(dirname "$0")" && pwd)
 llvm_bin=$(brew --prefix llvm)/bin
@@ -31,6 +34,11 @@ export LIBCLANG_PATH
 LIBCLANG_PATH=$(brew --prefix llvm)/lib
 export XWIN_ACCEPT_LICENSE=1
 
-cd "$repo_dir/alvr/server_openvr"
-cargo xwin build --locked --release --target x86_64-pc-windows-msvc
-ls -l "$repo_dir/target/x86_64-pc-windows-msvc/release/alvr_server_openvr.dll"
+if [ "$what" != dashboard ]; then
+    (cd "$repo_dir/alvr/server_openvr" && cargo xwin build --locked --release --target x86_64-pc-windows-msvc)
+    ls -l "$repo_dir/target/x86_64-pc-windows-msvc/release/alvr_server_openvr.dll"
+fi
+if [ "$what" != driver ]; then
+    (cd "$repo_dir" && cargo xwin build --locked --release --target x86_64-pc-windows-msvc -p alvr_dashboard)
+    ls -l "$repo_dir/target/x86_64-pc-windows-msvc/release/alvr_dashboard.exe"
+fi
