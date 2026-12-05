@@ -23,7 +23,7 @@ use alvr_packets::{ButtonValue, Haptics};
 use alvr_server_core::{HandType, ServerCoreContext, ServerCoreEvent};
 use alvr_session::{CodecType, ControllersConfig};
 use std::{
-    ffi::{c_char, c_void, CString, OsStr},
+    ffi::{c_char, c_void, CStr, CString, OsStr},
     ptr,
     sync::{mpsc, Once},
     thread,
@@ -417,6 +417,18 @@ pub unsafe extern "C" fn HmdDriverFactory(
     interface_name: *const c_char,
     return_code: *mut i32,
 ) -> *mut c_void {
+    // Steam's watchdog host loads every driver and asks for IVRWatchdogProvider, which ALVR doesn't implement. Bail
+    // out before initializing anything: threads started here keep running inside steam.exe after it unloads the
+    // driver, and crash Steam.
+    const VR_INIT_ERROR_INIT_INTERFACE_NOT_FOUND: i32 = 105;
+    if !unsafe { CStr::from_ptr(interface_name) }
+        .to_bytes()
+        .starts_with(b"IServerTrackedDeviceProvider")
+    {
+        unsafe { *return_code = VR_INIT_ERROR_INIT_INTERFACE_NOT_FOUND };
+        return ptr::null_mut();
+    }
+
     let Ok(driver_dir) = alvr_server_io::get_driver_dir_from_registered() else {
         return ptr::null_mut();
     };
