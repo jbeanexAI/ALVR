@@ -2,7 +2,9 @@
 
 CEncoder::CEncoder()
     : m_bExiting(false)
-    , m_targetTimestampNs(0) {
+    , m_presentationTime(0)
+    , m_targetTimestampNs(0)
+    , m_nextFrameIdx(0) {
     m_encodeFinished.Set();
 }
 
@@ -14,12 +16,15 @@ CEncoder::~CEncoder() {
 }
 
 void CEncoder::Initialize(std::shared_ptr<CD3DRender> d3dRender) {
-    for (int i = 0; i < 4; i++) {
-        m_FrameRender[i] = std::make_shared<FrameRender>(d3dRender);
-        m_FrameRender[i]->Startup();
-    }
     uint32_t encoderWidth, encoderHeight;
-    m_FrameRender[0]->GetEncodingResolution(&encoderWidth, &encoderHeight);
+    {
+        std::lock_guard<std::mutex> lock(m_frameRenderMutex);
+        for (int i = 0; i < 4; i++) {
+            m_FrameRender[i] = std::make_shared<FrameRender>(d3dRender);
+            m_FrameRender[i]->Startup();
+        }
+        m_FrameRender[0]->GetEncodingResolution(&encoderWidth, &encoderHeight);
+    }
 
     Exception vceException;
     Exception nvencException;
@@ -85,8 +90,11 @@ void CEncoder::SetViewsConfig(
     vr::HmdRect2_t projRight,
     vr::HmdMatrix34_t eyeToHeadRight
 ) {
+    std::lock_guard<std::mutex> lock(m_frameRenderMutex);
     for (int i = 0; i < 4; i++) {
-        m_FrameRender[i]->SetViewsConfig(projLeft, eyeToHeadLeft, projRight, eyeToHeadRight);
+        if (m_FrameRender[i]) {
+            m_FrameRender[i]->SetViewsConfig(projLeft, eyeToHeadLeft, projRight, eyeToHeadRight);
+        }
     }
 }
 
@@ -101,23 +109,35 @@ bool CEncoder::CopyToStaging(
     const std::string& message,
     const std::string& debugText
 ) {
+    std::shared_ptr<FrameRender> frameRender;
+    {
+        std::lock_guard<std::mutex> lock(m_frameRenderMutex);
+        int nextFrameIdx = (m_nextFrameIdx + 1) % 4;
+        frameRender = m_FrameRender[nextFrameIdx];
+        if (m_bExiting || !frameRender) {
+            return false;
+        }
+        m_nextFrameIdx = nextFrameIdx;
+    }
+
     m_presentationTime = presentationTime;
     m_targetTimestampNs = targetTimestampNs;
 
-    m_nextFrameIdx = (m_nextFrameIdx + 1) % 4;
+    frameRender->Startup();
 
-    m_FrameRender[m_nextFrameIdx]->Startup();
-
-    m_FrameRender[m_nextFrameIdx]->RenderFrame(
-        pTexture, bounds, poses, layerCount, recentering, message, debugText
-    );
+    frameRender->RenderFrame(pTexture, bounds, poses, layerCount, recentering, message, debugText);
     return true;
 }
 
 void CEncoder::QueueForEncoding() {
-    if (m_FrameRender[m_nextFrameIdx]->GetTexture()) {
+    std::shared_ptr<FrameRender> frameRender;
+    {
+        std::lock_guard<std::mutex> lock(m_frameRenderMutex);
+        frameRender = m_FrameRender[m_nextFrameIdx];
+    }
+    if (frameRender && frameRender->GetTexture()) {
         m_videoEncoder->QueueForEncoding(
-            m_FrameRender[m_nextFrameIdx]->GetTexture().Get(),
+            frameRender->GetTexture().Get(),
             m_presentationTime,
             m_targetTimestampNs,
             m_scheduler.CheckIDRInsertion()
@@ -159,6 +179,7 @@ void CEncoder::Stop() {
     m_bExiting = true;
     m_newFrameReady.Set();
     Join();
+    std::lock_guard<std::mutex> lock(m_frameRenderMutex);
     for (int i = 0; i < 4; i++) {
         m_FrameRender[i].reset();
     }

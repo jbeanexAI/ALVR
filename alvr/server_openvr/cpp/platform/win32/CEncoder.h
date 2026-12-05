@@ -11,6 +11,7 @@
 #include <d3d11.h>
 #include <d3d11_1.h>
 #include <map>
+#include <mutex>
 #include <wincodec.h>
 #include <wincodecsdk.h>
 #include <wrl.h>
@@ -79,6 +80,8 @@ private:
     uint64_t m_targetTimestampNs;
     int m_nextFrameIdx;
 
+    // Stop() clears these while SteamVR can still present through this encoder, so take the lock to read them.
+    std::mutex m_frameRenderMutex;
     std::shared_ptr<FrameRender> m_FrameRender[4];
 
     IDRScheduler m_scheduler;
