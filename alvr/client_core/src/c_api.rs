@@ -9,7 +9,7 @@ use alvr_common::{
     DeviceMotion, Pose, ViewParams,
     anyhow::Result,
     debug, error,
-    glam::{UVec2, Vec2, Vec3},
+    glam::{Quat, UVec2, Vec2, Vec3},
     info,
     parking_lot::Mutex,
     warn,
@@ -18,7 +18,7 @@ use alvr_graphics::{
     GraphicsContext, HandData, LobbyRenderer, LobbyViewParams, SDR_FORMAT_GL, StreamRenderer,
     StreamViewParams,
 };
-use alvr_packets::{ButtonEntry, ButtonValue, FaceData, TrackingData};
+use alvr_packets::{ButtonEntry, ButtonValue, FaceData, FaceExpressions, TrackingData};
 use alvr_session::{CodecType, MediacodecPropType, MediacodecProperty, UpscalingConfig};
 use std::{
     cell::RefCell,
@@ -434,19 +434,13 @@ pub extern "C" fn alvr_send_view_params(view_params: *const AlvrViewParams) {
     }
 }
 
-/// hand_skeleton:
-/// * outer ptr: array of 2 (can be null);
-/// * inner ptr: array of 26 (can be null if hand is absent)
-///
-/// combined_eye_gaze: can be null if eye gaze is absent
-#[unsafe(no_mangle)]
-pub extern "C" fn alvr_send_tracking(
+fn tracking_data_from_capi(
     poll_timestamp_ns: u64,
     device_motions: *const AlvrDeviceMotion,
     device_motions_count: u64,
     hand_skeletons: *const *const AlvrPose,
-    combined_eye_gaze: *const AlvrQuat,
-) {
+    face: FaceData,
+) -> TrackingData {
     let mut raw_motions = vec![AlvrDeviceMotion::default(); device_motions_count as _];
     unsafe {
         ptr::copy_nonoverlapping(
@@ -497,23 +491,94 @@ pub extern "C" fn alvr_send_tracking(
         [None, None]
     };
 
-    let eyes_combined = if !combined_eye_gaze.is_null() {
-        Some(alvr_common::from_capi_quat(unsafe { &*combined_eye_gaze }))
-    } else {
-        None
-    };
+    TrackingData {
+        poll_timestamp: Duration::from_nanos(poll_timestamp_ns),
+        device_motions,
+        hand_skeletons,
+        face,
+        body: None,
+    }
+}
+
+fn quat_from_capi_ptr(quat: *const AlvrQuat) -> Option<Quat> {
+    (!quat.is_null()).then(|| alvr_common::from_capi_quat(unsafe { &*quat }))
+}
+
+/// hand_skeleton:
+/// * outer ptr: array of 2 (can be null);
+/// * inner ptr: array of 26 (can be null if hand is absent)
+///
+/// combined_eye_gaze: can be null if eye gaze is absent
+#[unsafe(no_mangle)]
+pub extern "C" fn alvr_send_tracking(
+    poll_timestamp_ns: u64,
+    device_motions: *const AlvrDeviceMotion,
+    device_motions_count: u64,
+    hand_skeletons: *const *const AlvrPose,
+    combined_eye_gaze: *const AlvrQuat,
+) {
+    let tracking = tracking_data_from_capi(
+        poll_timestamp_ns,
+        device_motions,
+        device_motions_count,
+        hand_skeletons,
+        FaceData {
+            eyes_combined: quat_from_capi_ptr(combined_eye_gaze),
+            ..Default::default()
+        },
+    );
 
     if let Some(context) = &*CLIENT_CORE_CONTEXT.lock() {
-        context.send_tracking(TrackingData {
-            poll_timestamp: Duration::from_nanos(poll_timestamp_ns),
-            device_motions,
-            hand_skeletons,
-            face: FaceData {
-                eyes_combined,
-                ..Default::default()
-            },
-            body: None,
-        });
+        context.send_tracking(tracking);
+    }
+}
+
+/// Same as alvr_send_tracking, plus per-eye gazes and face expressions.
+///
+/// eye_gazes (head-local, used for social presence output):
+/// * outer ptr: array of 2 (can be null);
+/// * inner ptr: orientation of the left/right eye (can be null if absent)
+///
+/// fb_face_expressions: array of 70 XR_FB_face_tracking2 weights (can be null)
+#[unsafe(no_mangle)]
+pub extern "C" fn alvr_send_tracking_and_face_data(
+    poll_timestamp_ns: u64,
+    device_motions: *const AlvrDeviceMotion,
+    device_motions_count: u64,
+    hand_skeletons: *const *const AlvrPose,
+    combined_eye_gaze: *const AlvrQuat,
+    eye_gazes: *const *const AlvrQuat,
+    fb_face_expressions: *const f32,
+) {
+    let eyes_social = if !eye_gazes.is_null() {
+        let eye_gazes = unsafe { slice::from_raw_parts(eye_gazes, 2) };
+
+        [
+            quat_from_capi_ptr(eye_gazes[0]),
+            quat_from_capi_ptr(eye_gazes[1]),
+        ]
+    } else {
+        [None, None]
+    };
+
+    let face_expressions = (!fb_face_expressions.is_null()).then(|| {
+        FaceExpressions::Fb(unsafe { slice::from_raw_parts(fb_face_expressions, 70) }.to_vec())
+    });
+
+    let tracking = tracking_data_from_capi(
+        poll_timestamp_ns,
+        device_motions,
+        device_motions_count,
+        hand_skeletons,
+        FaceData {
+            eyes_combined: quat_from_capi_ptr(combined_eye_gaze),
+            eyes_social,
+            face_expressions,
+        },
+    );
+
+    if let Some(context) = &*CLIENT_CORE_CONTEXT.lock() {
+        context.send_tracking(tracking);
     }
 }
 
