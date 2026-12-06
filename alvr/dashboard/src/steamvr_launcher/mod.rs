@@ -167,6 +167,30 @@ impl Launcher {
 
         debug!("SteamVR is dead. Launching...");
 
+        #[cfg(windows)]
+        {
+            if let Some(pinned) = windows_steamvr::pinned_vrstartup() {
+                match pinned {
+                    Ok(vrstartup) => {
+                        debug!(
+                            "Launching pinned SteamVR from path: {}",
+                            vrstartup.display()
+                        );
+
+                        if let Err(e) = spawn_and_reap(&mut Command::new(&vrstartup)) {
+                            alvr_common::show_e(format!(
+                                "Failed to start {}: {e}",
+                                vrstartup.display()
+                            ));
+                        }
+                    }
+                    Err(e) => alvr_common::show_e(format!("SteamVR was not started: {e:#}")),
+                }
+
+                return;
+            }
+        }
+
         if data_sources::get_read_only_local_session()
             .settings()
             .extra
