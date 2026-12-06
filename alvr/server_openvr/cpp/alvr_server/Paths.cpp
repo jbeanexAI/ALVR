@@ -25,6 +25,7 @@ uint64_t LEFT_THUMBREST_TOUCH_ID;
 uint64_t LEFT_TRIGGER_TOUCH_ID;
 uint64_t LEFT_TRIGGER_VALUE_ID;
 uint64_t LEFT_SQUEEZE_VALUE_ID;
+uint64_t LEFT_SQUEEZE_TOUCH_ID;
 uint64_t RIGHT_A_TOUCH_ID;
 uint64_t RIGHT_B_TOUCH_ID;
 uint64_t RIGHT_TRACKPAD_TOUCH_ID;
@@ -33,6 +34,7 @@ uint64_t RIGHT_THUMBREST_TOUCH_ID;
 uint64_t RIGHT_TRIGGER_TOUCH_ID;
 uint64_t RIGHT_TRIGGER_VALUE_ID;
 uint64_t RIGHT_SQUEEZE_VALUE_ID;
+uint64_t RIGHT_SQUEEZE_TOUCH_ID;
 
 std::set<uint64_t> BODY_IDS;
 std::map<uint64_t, ButtonInfo> LEFT_CONTROLLER_BUTTON_MAPPING;
@@ -64,6 +66,7 @@ void init_paths() {
     LEFT_TRIGGER_TOUCH_ID = PathStringToHash("/user/hand/left/input/trigger/touch");
     LEFT_TRIGGER_VALUE_ID = PathStringToHash("/user/hand/left/input/trigger/value");
     LEFT_SQUEEZE_VALUE_ID = PathStringToHash("/user/hand/left/input/squeeze/value");
+    LEFT_SQUEEZE_TOUCH_ID = PathStringToHash("/user/hand/left/input/squeeze/touch");
     RIGHT_A_TOUCH_ID = PathStringToHash("/user/hand/right/input/a/touch");
     RIGHT_B_TOUCH_ID = PathStringToHash("/user/hand/right/input/b/touch");
     RIGHT_TRACKPAD_TOUCH_ID = PathStringToHash("/user/hand/right/input/trackpad/touch");
@@ -72,6 +75,7 @@ void init_paths() {
     RIGHT_TRIGGER_TOUCH_ID = PathStringToHash("/user/hand/right/input/trigger/touch");
     RIGHT_TRIGGER_VALUE_ID = PathStringToHash("/user/hand/right/input/trigger/value");
     RIGHT_SQUEEZE_VALUE_ID = PathStringToHash("/user/hand/right/input/squeeze/value");
+    RIGHT_SQUEEZE_TOUCH_ID = PathStringToHash("/user/hand/right/input/squeeze/touch");
 
     BODY_IDS.insert(BODY_CHEST_ID);
     BODY_IDS.insert(BODY_HIPS_ID);

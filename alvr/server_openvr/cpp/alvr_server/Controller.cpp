@@ -8,6 +8,12 @@
 #include <cstring>
 #include <string_view>
 
+namespace {
+// Middle to pinky curl while a finger rests on a grip touch sensor (PSVR2 Sense L1/R1) without pressing: the hand is
+// wrapped around the controller, like trigger touch half-curls the index.
+constexpr float GRIP_TOUCH_CURL = 0.75f;
+}
+
 Controller::Controller(uint64_t deviceID, vr::EVRSkeletalTrackingLevel skeletonLevel)
     : TrackedDevice(
           deviceID,
@@ -169,6 +175,8 @@ void Controller::SetButton(uint64_t id, FfiButtonValue value) {
         m_triggerValue = value.scalar;
     } else if (id == LEFT_SQUEEZE_VALUE_ID || id == RIGHT_SQUEEZE_VALUE_ID) {
         m_gripValue = value.scalar;
+    } else if (id == LEFT_SQUEEZE_TOUCH_ID || id == RIGHT_SQUEEZE_TOUCH_ID) {
+        m_currentGripTouch = value.binary;
     }
 }
 
@@ -368,8 +376,13 @@ bool Controller::OnPoseUpdate(uint64_t targetTimestampNs, float predictionS, Ffi
             m_buttonHandles[ALVR_INPUT_FINGER_INDEX], indexCurl, 0.0
         );
 
+        const float gripTouchStep = GRIP_TOUCH_CURL / ANIMATION_FRAME_COUNT;
+        m_gripTouchCurl = m_currentGripTouch ? std::min(m_gripTouchCurl + gripTouchStep, GRIP_TOUCH_CURL)
+                                             : std::max(m_gripTouchCurl - gripTouchStep, 0.f);
+        m_gripCurl = std::max(m_gripValue, m_gripTouchCurl);
+
         vr_driver_input->UpdateScalarComponent(
-            m_buttonHandles[ALVR_INPUT_FINGER_MIDDLE], m_gripValue, 0.0
+            m_buttonHandles[ALVR_INPUT_FINGER_MIDDLE], m_gripCurl, 0.0
         );
 
         // Ring and pinky fingers are not tracked. Infer a more natural pose.
@@ -380,10 +393,10 @@ bool Controller::OnPoseUpdate(uint64_t targetTimestampNs, float predictionS, Ffi
             );
         } else {
             vr_driver_input->UpdateScalarComponent(
-                m_buttonHandles[ALVR_INPUT_FINGER_RING], m_gripValue, 0.0
+                m_buttonHandles[ALVR_INPUT_FINGER_RING], m_gripCurl, 0.0
             );
             vr_driver_input->UpdateScalarComponent(
-                m_buttonHandles[ALVR_INPUT_FINGER_PINKY], m_gripValue, 0.0
+                m_buttonHandles[ALVR_INPUT_FINGER_PINKY], m_gripCurl, 0.0
             );
         }
 
@@ -1253,26 +1266,26 @@ void Controller::GetBoneTransform(bool withController, vr::VRBoneTransform_t out
     }
 
     // grip (middle to pinky)
-    if (m_gripValue > 0) {
+    if (m_gripCurl > 0) {
         GetGripClickBoneTransform(withController, isLeftHand, boneTransform2);
         for (int boneIdx = 11; boneIdx < 26; boneIdx++) {
             outBoneTransform[boneIdx].position = Lerp(
-                outBoneTransform[boneIdx].position, boneTransform2[boneIdx].position, m_gripValue
+                outBoneTransform[boneIdx].position, boneTransform2[boneIdx].position, m_gripCurl
             );
             outBoneTransform[boneIdx].orientation = Slerp(
                 outBoneTransform[boneIdx].orientation,
                 boneTransform2[boneIdx].orientation,
-                m_gripValue
+                m_gripCurl
             );
         }
         for (int boneIdx = 28; boneIdx < SKELETON_BONE_COUNT; boneIdx++) {
             outBoneTransform[boneIdx].position = Lerp(
-                outBoneTransform[boneIdx].position, boneTransform2[boneIdx].position, m_gripValue
+                outBoneTransform[boneIdx].position, boneTransform2[boneIdx].position, m_gripCurl
             );
             outBoneTransform[boneIdx].orientation = Slerp(
                 outBoneTransform[boneIdx].orientation,
                 boneTransform2[boneIdx].orientation,
-                m_gripValue
+                m_gripCurl
             );
         }
     }

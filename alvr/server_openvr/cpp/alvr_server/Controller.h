@@ -35,6 +35,11 @@ private:
     bool m_lastTriggerTouch = false;
     float m_triggerValue = 0;
     float m_gripValue = 0;
+    bool m_currentGripTouch = false;
+    // Middle to pinky curl from a resting (touching, not pressing) grip finger, eased in and out.
+    float m_gripTouchCurl = 0;
+    // What drives the middle to pinky fingers: the grip press, or the touch curl, whichever is larger.
+    float m_gripCurl = 0;
 
     vr::VRInputComponentHandle_t getHapticComponent();
     void GetBoneTransform(bool withController, vr::VRBoneTransform_t outBoneTransform[]);
