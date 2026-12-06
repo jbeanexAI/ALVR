@@ -19,6 +19,7 @@ use cpal::{
     BufferSize, Host, Sample, SampleFormat, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
+#[cfg(not(target_os = "ios"))]
 use rodio::{OutputStreamBuilder, Source};
 use std::{collections::VecDeque, sync::Arc, thread, time::Duration};
 
@@ -475,6 +476,7 @@ pub fn receive_samples_loop(
     Ok(())
 }
 
+#[cfg(not(target_os = "ios"))]
 struct StreamingSource {
     sample_buffer: Arc<Mutex<VecDeque<f32>>>,
     current_batch: Vec<f32>,
@@ -484,6 +486,7 @@ struct StreamingSource {
     batch_frames_count: usize,
 }
 
+#[cfg(not(target_os = "ios"))]
 impl Source for StreamingSource {
     fn current_span_len(&self) -> Option<usize> {
         None
@@ -502,6 +505,7 @@ impl Source for StreamingSource {
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 impl Iterator for StreamingSource {
     type Item = f32;
 
@@ -524,6 +528,7 @@ impl Iterator for StreamingSource {
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 pub fn play_audio_loop(
     is_running: impl Fn() -> bool,
     device: &Device,
@@ -563,4 +568,97 @@ pub fn play_audio_loop(
     .ok();
 
     Ok(())
+}
+
+// On visionOS, CoreAudio can stop calling the output callback without reporting an error, for
+// example after the immersive space is dismissed for a moment with the Digital Crown. Play through
+// cpal directly and return once the callback stalls, so the caller opens a new stream.
+#[cfg(target_os = "ios")]
+pub fn play_audio_loop(
+    is_running: impl Fn() -> bool,
+    device: &Device,
+    channels_count: u16,
+    sample_rate: u32,
+    config: AudioBufferingConfig,
+    receiver: &mut StreamReceiver<()>,
+) -> Result<()> {
+    use alvr_common::warn;
+    use std::{
+        sync::atomic::{AtomicBool, Ordering},
+        time::Instant,
+    };
+
+    const CALLBACK_STALL_TIMEOUT: Duration = Duration::from_secs(2);
+
+    let batch_frames_count = sample_rate as usize * config.batch_ms as usize / 1000;
+    let average_buffer_frames_count =
+        sample_rate as usize * config.average_buffering_ms as usize / 1000;
+
+    let sample_buffer = Arc::new(Mutex::new(VecDeque::new()));
+    let error = Arc::new(Mutex::new(None::<anyhow::Error>));
+    let callback_alive = Arc::new(AtomicBool::new(true));
+
+    let stream = device.build_output_stream(
+        &StreamConfig {
+            channels: channels_count,
+            sample_rate: cpal::SampleRate(sample_rate),
+            buffer_size: BufferSize::Default,
+        },
+        {
+            let sample_buffer = Arc::clone(&sample_buffer);
+            let callback_alive = Arc::clone(&callback_alive);
+            move |output: &mut [f32], _| {
+                callback_alive.store(true, Ordering::Relaxed);
+
+                let channels_count = channels_count as usize;
+                let frames_count = output.len() / channels_count;
+                let samples =
+                    get_next_frame_batch(&mut sample_buffer.lock(), channels_count, frames_count);
+
+                let (head, tail) = output.split_at_mut(samples.len());
+                head.copy_from_slice(&samples);
+                tail.fill(0.0);
+            }
+        },
+        {
+            let error = Arc::clone(&error);
+            move |e| {
+                warn!("Audio output error: {e}");
+                *error.lock() = Some(e.into());
+            }
+        },
+        None,
+    )?;
+    stream.play()?;
+
+    let last_stall_check = Mutex::new(Instant::now());
+    receive_samples_loop(
+        || {
+            if !is_running() || error.lock().is_some() {
+                return false;
+            }
+
+            let mut last_check = last_stall_check.lock();
+            if last_check.elapsed() >= CALLBACK_STALL_TIMEOUT {
+                if !callback_alive.swap(false, Ordering::Relaxed) {
+                    warn!("Audio output stopped calling back, restarting it");
+                    return false;
+                }
+                *last_check = Instant::now();
+            }
+
+            true
+        },
+        receiver,
+        sample_buffer,
+        channels_count as _,
+        batch_frames_count,
+        average_buffer_frames_count,
+    )
+    .ok();
+
+    match error.lock().take() {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
