@@ -96,7 +96,9 @@ bool TrackedDevice::register_device(bool await_activation) {
 
     if (await_activation) {
         auto lock = std::unique_lock<std::mutex>(this->activation_mutex);
-        this->activation_condvar.wait_for(lock, std::chrono::seconds(1), [this] {
+        // With many Lighthouse devices starting at once, SteamVR can take over 2 s to activate a device. A device that
+        // misses this wait stays connected but never gets poses or input.
+        this->activation_condvar.wait_for(lock, std::chrono::seconds(10), [this] {
             return this->activation_state != ActivationState::Pending;
         });
 

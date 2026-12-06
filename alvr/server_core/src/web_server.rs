@@ -4,7 +4,7 @@ use crate::{
 };
 use alvr_common::{
     anyhow::{self, Result},
-    error, info, log, ConnectionState,
+    error, info, log, ConnectionState, RelaxedAtomic,
 };
 use alvr_events::{ButtonEvent, EventType};
 use alvr_packets::{ButtonEntry, ClientListAction, ServerRequest};
@@ -22,7 +22,10 @@ use hyper::{
 };
 use serde::de::DeserializeOwned;
 use serde_json as json;
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    net::{Ipv4Addr, SocketAddr},
+    sync::Arc,
+};
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio_tungstenite::{tungstenite::protocol, WebSocketStream};
 
@@ -93,13 +96,6 @@ async fn http_api(
     connection_context: &ConnectionContext,
     request: Request<Body>,
 ) -> Result<Response<Body>> {
-    let allow_untrusted_http = SESSION_MANAGER
-        .read()
-        .session()
-        .session_settings
-        .connection
-        .allow_untrusted_http;
-
     const X_ALVR: &str = "X-ALVR";
 
     // A browser is asking for CORS info
@@ -108,7 +104,20 @@ async fn http_api(
             .status(StatusCode::FORBIDDEN)
             .body("".into())?;
 
-        if !allow_untrusted_http {
+        // The client handshake holds the session lock for its whole duration, so don't wait for it here; fall back to
+        // the last value read.
+        static ALLOW_UNTRUSTED_HTTP: RelaxedAtomic = RelaxedAtomic::new(false);
+        if let Some(session_manager) = SESSION_MANAGER.try_read() {
+            ALLOW_UNTRUSTED_HTTP.set(
+                session_manager
+                    .session()
+                    .session_settings
+                    .connection
+                    .allow_untrusted_http,
+            );
+        }
+
+        if !ALLOW_UNTRUSTED_HTTP.value() {
             return Ok(bad_request);
         }
 
@@ -393,8 +402,9 @@ pub async fn web_server(connection_context: Arc<ConnectionContext>) -> Result<()
         }
     });
 
+    // The API has no authentication, so serve this machine only. The dashboard connects over 127.0.0.1.
     Ok(hyper::Server::bind(&SocketAddr::new(
-        "0.0.0.0".parse().unwrap(),
+        Ipv4Addr::LOCALHOST.into(),
         web_server_port,
     ))
     .serve(service)

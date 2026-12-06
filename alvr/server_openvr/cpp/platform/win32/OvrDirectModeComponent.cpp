@@ -142,6 +142,11 @@ void OvrDirectModeComponent::GetNextSwapTextureSetIndex(
 ) {
     Debug("OvrDirectModeComponent::GetNextSwapTextureSetIndex");
 
+    // The driver API allows pIndices to be null.
+    if (!pIndices) {
+        return;
+    }
+
     (*pIndices)[0]++;
     (*pIndices)[0] %= 3;
     (*pIndices)[1]++;
