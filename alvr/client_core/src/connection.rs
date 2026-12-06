@@ -422,7 +422,6 @@ fn connection_pipeline(
 
     let control_send_thread = thread::spawn({
         let ctx = Arc::clone(&ctx);
-        let event_queue = Arc::clone(&event_queue);
         let disconnect_notif = Arc::clone(&disconnect_notif);
         move || {
             let mut keepalive_deadline = Instant::now();
@@ -431,14 +430,13 @@ fn connection_pipeline(
             let mut battery_deadline = Instant::now();
 
             while is_streaming(&ctx) && *lifecycle_state.read() == LifecycleState::Resumed {
+                // A log packet that fails to send must not end the stream on its own: the control
+                // receive thread and the keepalive timeout still detect a real disconnect. Don't
+                // log the failure either, the log would be queued for this same channel.
                 if let Ok(packet) = log_channel_receiver.recv_timeout(STREAMING_RECV_TIMEOUT)
                     && let Some(sender) = &mut *ctx.control_sender.lock()
-                    && let Err(e) = sender.send(&packet)
                 {
-                    info!("Server disconnected. Cause: {e:?}");
-                    set_hud_message(&event_queue, SERVER_DISCONNECTED_MESSAGE);
-
-                    break;
+                    sender.send(&packet).ok();
                 }
 
                 if Instant::now() > keepalive_deadline
