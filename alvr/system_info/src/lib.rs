@@ -164,7 +164,8 @@ pub fn platform(runtime_name: Option<String>, runtime_version: Option<u64>) -> P
     #[cfg(not(target_os = "android"))]
     {
         match std::env::consts::OS {
-            "visionos" => Platform::VisionOSHeadset,
+            // The visionOS client links a core built for iOS and retagged for visionOS
+            "visionos" | "ios" => Platform::VisionOSHeadset,
             "windows" => Platform::WindowsPc,
             "linux" => Platform::LinuxPc,
             "macos" => Platform::Macos,
