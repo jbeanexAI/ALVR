@@ -729,19 +729,18 @@ fn connection_pipeline(
         initial_settings.video.preferred_codec
     };
 
-    #[cfg_attr(target_os = "linux", allow(unused_variables))]
+    #[cfg_attr(not(windows), allow(unused_variables))]
     let game_audio_sample_rate = if let Switch::Enabled(game_audio_config) =
         &initial_settings.audio.game_audio
     {
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(windows)]
         {
             let game_audio_device =
-                alvr_audio::AudioDevice::new_output(game_audio_config.device.as_ref()).to_con()?;
+                alvr_audio::new_output(game_audio_config.device.as_ref()).to_con()?;
             if let Switch::Enabled(microphone_config) = &initial_settings.audio.microphone {
-                let (sink, source) = alvr_audio::AudioDevice::new_virtual_microphone_pair(
-                    microphone_config.devices.clone(),
-                )
-                .to_con()?;
+                let (sink, _) =
+                    alvr_audio::new_virtual_microphone_pair(microphone_config.devices.clone())
+                        .to_con()?;
                 if matches!(
                     microphone_config.devices,
                     alvr_session::MicrophoneDevicesConfig::VAC
@@ -749,9 +748,7 @@ fn connection_pipeline(
                 ) {
                     // VoiceMeeter and Custom devices may have arbitrary internal routing.
                     // Therefore, we cannot detect the loopback issue without knowing the routing.
-                    if alvr_audio::is_same_device(&game_audio_device, &sink)
-                        || alvr_audio::is_same_device(&game_audio_device, &source)
-                    {
+                    if alvr_audio::is_same_device(&game_audio_device, &sink) {
                         con_bail!("Game audio and microphone cannot point to the same device!");
                     }
                 }
@@ -760,9 +757,9 @@ fn connection_pipeline(
                 // Game audio will loop back to the game microphone if they are set to the same VA-CABLE-X device.
             }
 
-            game_audio_device.input_sample_rate().to_con()?
+            alvr_audio::input_sample_rate(&game_audio_device).to_con()?
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(not(windows))]
         44100
     } else {
         0
@@ -916,7 +913,7 @@ fn connection_pipeline(
 
                 #[cfg(not(target_os = "linux"))]
                 {
-                    let device = match alvr_audio::AudioDevice::new_output(config.device.as_ref()) {
+                    let device = match alvr_audio::new_output(config.device.as_ref()) {
                         Ok(data) => data,
                         Err(e) => {
                             warn!("New audio device failed: {e:?}");
@@ -955,7 +952,7 @@ fn connection_pipeline(
                     }
 
                     #[cfg(windows)]
-                    if let Ok(id) = alvr_audio::AudioDevice::new_output(None)
+                    if let Ok(id) = alvr_audio::new_output(None)
                         .and_then(|d| alvr_audio::get_windows_device_id(&d))
                     {
                         let prop = alvr_session::OpenvrProperty {
@@ -981,7 +978,7 @@ fn connection_pipeline(
             #[cfg(not(target_os = "linux"))]
             #[allow(unused_variables)]
             let (sink, source) =
-                alvr_audio::AudioDevice::new_virtual_microphone_pair(config.devices).to_con()?;
+                alvr_audio::new_virtual_microphone_pair(config.devices).to_con()?;
 
             #[cfg(windows)]
             if let Ok(id) = alvr_audio::get_windows_device_id(&source) {

@@ -7,7 +7,6 @@ use crate::{
     storage::Config,
     ClientCapabilities, ClientCoreEvent,
 };
-use alvr_audio::AudioDevice;
 use alvr_common::{
     dbg_connection, debug, error, info,
     parking_lot::{Condvar, Mutex, RwLock},
@@ -187,10 +186,8 @@ fn connection_pipeline(
 
     *connection_state_lock = ConnectionState::Connecting;
 
-    let microphone_sample_rate = AudioDevice::new_input(None)
-        .to_con()?
-        .input_sample_rate()
-        .to_con()?;
+    let microphone_sample_rate =
+        alvr_audio::input_sample_rate(&alvr_audio::new_input(None).to_con()?).to_con()?;
 
     dbg_connection!("connection_pipeline: Send stream capabilities");
     proto_control_socket
@@ -365,7 +362,7 @@ fn connection_pipeline(
     });
 
     let game_audio_thread = if let Switch::Enabled(config) = settings.audio.game_audio {
-        let device = AudioDevice::new_output(None).to_con()?;
+        let device = alvr_audio::new_output(None).to_con()?;
         thread::spawn({
             let ctx = Arc::clone(&ctx);
             move || {
@@ -386,7 +383,7 @@ fn connection_pipeline(
     };
 
     let microphone_thread = if matches!(settings.audio.microphone, Switch::Enabled(_)) {
-        let device = AudioDevice::new_input(None).to_con()?;
+        let device = alvr_audio::new_input(None).to_con()?;
 
         let microphone_sender = stream_socket.request_stream(AUDIO);
 
