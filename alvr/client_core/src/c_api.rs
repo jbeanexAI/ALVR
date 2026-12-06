@@ -385,6 +385,8 @@ pub extern "C" fn alvr_send_playspace(width: f32, height: f32) {
     }
 }
 
+/// The server maps buttons from input_ids. If input_ids_ptr is null or input_ids_count is 0, the
+/// inputs ALVR knows for profile_id are sent instead.
 #[unsafe(no_mangle)]
 pub extern "C" fn alvr_send_active_interaction_profile(
     device_id: u64,
@@ -392,18 +394,20 @@ pub extern "C" fn alvr_send_active_interaction_profile(
     input_ids_ptr: *const u64,
     input_ids_count: u64,
 ) {
-    let input_ids = if !input_ids_ptr.is_null() {
+    let input_ids = if !input_ids_ptr.is_null() && input_ids_count > 0 {
         unsafe { slice::from_raw_parts(input_ids_ptr, input_ids_count as usize) }
+            .iter()
+            .cloned()
+            .collect()
     } else {
-        &[]
+        alvr_common::CONTROLLER_PROFILE_INFO
+            .get(&profile_id)
+            .map(|info| info.button_set.clone())
+            .unwrap_or_default()
     };
 
     if let Some(context) = &*CLIENT_CORE_CONTEXT.lock() {
-        context.send_active_interaction_profile(
-            device_id,
-            profile_id,
-            input_ids.iter().cloned().collect(),
-        );
+        context.send_active_interaction_profile(device_id, profile_id, input_ids);
     }
 }
 
